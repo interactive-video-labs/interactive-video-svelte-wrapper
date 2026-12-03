@@ -1,110 +1,191 @@
 import { onMount, onDestroy } from 'svelte';
-import {
-  IVLabsPlayer,
-  PlayerConfig,
-  CuePoint,
-  Translations,
+import { IVLabsPlayer } from '@interactive-video-labs/core';
+import type {
   AnalyticsEvent,
   AnalyticsPayload,
+  CuePoint,
+  LivePlaybackSync,
+  LiveRoomState,
+  LiveSyncEvent,
+  LiveSyncStatusEvent,
+  PlayerConfig,
+  Translations,
 } from '@interactive-video-labs/core';
 
-/**
- * Props for the InteractiveVideo component.
- */
-export interface InteractiveVideoProps
-  extends Omit<PlayerConfig, 'videoUrl' | 'cues' | 'translations' | 'targetElementId'> {
-  /**
-   * The URL of the video to be loaded.
-   */
-  videoUrl: string;
-  /**
-   * Callback function for analytics events.
-   * @param event The name of the event.
-   * @param payload The data associated with the event.
-   */
-  onAnalyticsEvent?: (event: AnalyticsEvent, payload?: AnalyticsPayload) => void;
-  /**
-   * An array of cue points for interactive events.
-   */
-  cues?: CuePoint[];
-  /**
-   * An object containing translations for the player.
-   */
-  translations?: Translations;
-  /**
-   * Whether the video should start playing automatically.
-   */
-  autoplay?: boolean;
-  /**
-   * Whether the video should loop.
-   */
-  loop?: boolean;
-  /**
-   * The locale to be used for the player.
-   */
-  locale?: string;
-  /**
-   * The ID of the target HTML element where the player will be mounted.
-   */
-  targetElementId?: string;
+export type {
+  Decision,
+  DecisionAdapter,
+  LivePlaybackSync,
+  LiveRoomState,
+  LiveSyncAdapter,
+  LiveSyncClientMessage,
+  LiveSyncConfig,
+  LiveSyncEvent,
+  LiveSyncRole,
+  LiveSyncStatus,
+  LiveSyncStatusEvent,
+  PlaybackProgress,
+  PlayerConfig,
+  RemoteApiDecisionAdapterOptions,
+  RemoteApiSyncEvent,
+  RemoteApiSyncOperation,
+  WebSocketSyncTransportOptions,
+} from '@interactive-video-labs/core';
+
+export interface InteractiveVideoControls {
+  syncToLive(): void;
 }
 
 /**
- * A Svelte component that wraps the IVLabsPlayer to provide interactive video capabilities.
- * It handles the lifecycle of the player, including initialization, updates, and destruction.
+ * Props for the InteractiveVideo action.
  */
-export default function InteractiveVideo(node: HTMLElement, props: InteractiveVideoProps) {
+export interface InteractiveVideoProps extends Omit<
+  PlayerConfig,
+  'videoUrl' | 'cues' | 'translations' | 'targetElementId'
+> {
+  videoUrl: string;
+  cues?: CuePoint[];
+  translations?: Translations;
+  targetElementId?: string;
+  onAnalyticsEvent?: (event: AnalyticsEvent, payload?: AnalyticsPayload) => void;
+  onPlayerReady?: (player: IVLabsPlayer, controls: InteractiveVideoControls) => void;
+  onLiveSyncEvent?: (event: LiveSyncEvent) => void;
+  onRoomStateChange?: (state: LiveRoomState) => void;
+  onSyncStateChange?: (status: LiveSyncStatusEvent) => void;
+  onPlaybackSync?: (update: LivePlaybackSync) => void;
+  onPollTally?: (payload: Extract<LiveSyncEvent, { type: 'poll:tally' }>['payload']) => void;
+  onDecisionSubmitted?: (
+    payload: Extract<LiveSyncEvent, { type: 'decision:submitted' }>['payload'],
+  ) => void;
+  onAnalyticsUpdate?: (
+    payload: Extract<LiveSyncEvent, { type: 'analytics:updated' }>['payload'],
+  ) => void;
+  onCueTriggered?: (payload: Extract<LiveSyncEvent, { type: 'cue:triggered' }>['payload']) => void;
+  onNodeEntered?: (payload: Extract<LiveSyncEvent, { type: 'node:entered' }>['payload']) => void;
+  onPresenceUpdate?: (
+    payload: Extract<LiveSyncEvent, { type: 'presence:update' }>['payload'],
+  ) => void;
+}
+
+/**
+ * Wraps IVLabsPlayer as a Svelte action. Live sync and decision adapters are
+ * read during initialization; updating them does not recreate the player.
+ */
+export default function InteractiveVideo(node: HTMLElement, initialProps: InteractiveVideoProps) {
   let player: IVLabsPlayer | null = null;
+  let props = initialProps;
+  let destroyed = false;
+  const liveSyncUnsubscribers: Array<() => void> = [];
   const playerTargetId =
-    props.targetElementId || `ivlabs-player-${Math.random().toString(36).substr(2, 9)}`;
+    props.targetElementId || `ivlabs-player-${Math.random().toString(36).substring(2, 11)}`;
+
+  const controls: InteractiveVideoControls = {
+    syncToLive() {
+      player?.syncToLive();
+    },
+  };
+
+  const dispatch = <T>(type: string, detail: T) => {
+    node.dispatchEvent(new CustomEvent<T>(type, { detail, bubbles: true }));
+  };
 
   const initializePlayer = () => {
-    if (player) {
-      return; // Player already initialized
+    if (player || destroyed) {
+      return;
     }
 
+    if (!props.targetElementId) {
+      node.id = playerTargetId;
+    }
     const targetElement = document.getElementById(playerTargetId);
     if (!targetElement) {
       console.error(`IVLabsPlayer target element with ID '${playerTargetId}' not found.`);
       return;
     }
 
-    // Exclude 'translations' from playerConfig to match PlayerConfig type
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { translations, ...restProps } = props;
     const playerConfig: PlayerConfig = {
-      ...restProps,
       videoUrl: props.videoUrl,
+      cues: props.cues,
+      subtitlesUrl: props.subtitlesUrl,
       autoplay: props.autoplay ?? false,
       loop: props.loop ?? false,
       locale: props.locale ?? 'en',
+      debugger: props.debugger,
+      analyticsOptions: props.analyticsOptions,
+      interactions: props.interactions,
+      initialState: props.initialState,
+      decisionAdapterType: props.decisionAdapterType,
+      decisionAdapter: props.decisionAdapter,
+      liveSync: props.liveSync,
     };
 
     try {
       player = new IVLabsPlayer(playerTargetId, playerConfig);
 
-      if (props.onAnalyticsEvent) {
-        const analyticsHandler = props.onAnalyticsEvent;
-        const eventsToRegister: AnalyticsEvent[] = [
-          'PLAYER_LOADED',
-          'VIDEO_STARTED',
-          'VIDEO_PAUSED',
-          'VIDEO_ENDED',
-          'CUE_TRIGGERED',
-          'INTERACTION_COMPLETED',
-          'ERROR',
-        ];
+      const eventsToRegister: AnalyticsEvent[] = [
+        'PLAYER_LOADED',
+        'VIDEO_STARTED',
+        'VIDEO_PAUSED',
+        'VIDEO_ENDED',
+        'CUE_TRIGGERED',
+        'INTERACTION_COMPLETED',
+        'ERROR',
+      ];
 
-        eventsToRegister.forEach((event) => {
-          player!.on(event, (payload?: AnalyticsPayload) => {
-            analyticsHandler(event, payload);
-          });
+      eventsToRegister.forEach((event) => {
+        player!.on(event, (payload?: AnalyticsPayload) => {
+          props.onAnalyticsEvent?.(event, payload);
+          dispatch('analyticsEvent', { event, payload });
         });
-      }
+      });
 
-      if (props.cues) {
-        player.loadCues(props.cues);
-      }
+      liveSyncUnsubscribers.push(
+        player.onLiveSyncEvent((event) => {
+          props.onLiveSyncEvent?.(event);
+          dispatch('liveSyncEvent', event);
+
+          switch (event.type) {
+            case 'room:state':
+              props.onRoomStateChange?.(event.payload);
+              dispatch('roomStateChange', event.payload);
+              break;
+            case 'playback:sync':
+              props.onPlaybackSync?.(event.payload);
+              dispatch('playbackSync', event.payload);
+              break;
+            case 'poll:tally':
+              props.onPollTally?.(event.payload);
+              dispatch('pollTally', event.payload);
+              break;
+            case 'decision:submitted':
+              props.onDecisionSubmitted?.(event.payload);
+              dispatch('decisionSubmitted', event.payload);
+              break;
+            case 'analytics:updated':
+              props.onAnalyticsUpdate?.(event.payload);
+              dispatch('analyticsUpdate', event.payload);
+              break;
+            case 'cue:triggered':
+              props.onCueTriggered?.(event.payload);
+              dispatch('cueTriggered', event.payload);
+              break;
+            case 'node:entered':
+              props.onNodeEntered?.(event.payload);
+              dispatch('nodeEntered', event.payload);
+              break;
+            case 'presence:update':
+              props.onPresenceUpdate?.(event.payload);
+              dispatch('presenceUpdate', event.payload);
+              break;
+          }
+        }),
+        player.onLiveSyncStatus((status) => {
+          props.onSyncStateChange?.(status);
+          dispatch('syncStateChange', status);
+        }),
+      );
+
+      props.onPlayerReady?.(player, controls);
 
       if (props.translations) {
         player.loadTranslations(props.locale ?? 'en', props.translations);
@@ -114,19 +195,25 @@ export default function InteractiveVideo(node: HTMLElement, props: InteractiveVi
     }
   };
 
-  onMount(() => {
-    initializePlayer();
-  });
-
-  onDestroy(() => {
-    if (player) {
-      player.destroy();
-      player = null;
+  const destroyPlayer = () => {
+    if (!player) {
+      return;
     }
+
+    liveSyncUnsubscribers.splice(0).forEach((unsubscribe) => unsubscribe());
+    player.destroy();
+    player = null;
+  };
+
+  onMount(initializePlayer);
+  onDestroy(() => {
+    destroyed = true;
+    destroyPlayer();
   });
 
   return {
     update(newProps: InteractiveVideoProps) {
+      props = newProps;
       if (player) {
         if (newProps.cues) {
           player.loadCues(newProps.cues);
@@ -137,9 +224,12 @@ export default function InteractiveVideo(node: HTMLElement, props: InteractiveVi
       }
     },
     destroy() {
-      if (player) {
-        player.destroy();
-      }
+      destroyed = true;
+      destroyPlayer();
+    },
+    syncToLive: controls.syncToLive,
+    get player() {
+      return player;
     },
   };
 }

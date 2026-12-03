@@ -20,10 +20,10 @@ This wrapper enables seamless integration of interactive video players into Svel
 
 ## Features
 
-- **Declarative Props**: Control the player via Svelte props.
-- **DOM Events**: Listen to player events using `on:analyticsEvent` on the component.
+- **Declarative Props**: Pass player configuration to the Svelte action.
+- **DOM Events**: Listen to player events on the element using the action.
 - **Dynamic Content**: Update cue points and translations reactively.
-- **Direct Player Access**: Bind to the underlying `@interactive-video-labs/core` player instance.
+- **Direct Player Access**: Receive the core player and `syncToLive()` control through `onPlayerReady`.
 - **TypeScript Support**: Fully typed for a better DX.
 
 ## Installation
@@ -43,54 +43,104 @@ yarn add @interactive-video-labs/svelte @interactive-video-labs/core svelte
 
 ## Basic Usage
 
-Here’s a simple example of how to use the `<InteractiveVideo />` component in a Svelte app.
+Here’s a simple example of how to use the Svelte action in a Svelte app.
 
 ```svelte
 <script lang="ts">
-  import InteractiveVideo from '@interactive-video-labs/svelte';
+  import InteractiveVideo, { type InteractiveVideoProps } from '@interactive-video-labs/svelte';
   import '@interactive-video-labs/core/dist/style.css'; // Import styles
 
-  let videoUrl = 'https://example.com/my-video.mp4';
-
-  type CuePoint = {
-    time: number;
-    payload: any;
+  const playerOptions: InteractiveVideoProps = {
+    videoUrl: 'https://example.com/my-video.mp4',
+    autoplay: true,
+    onAnalyticsEvent: (event, payload) => console.log(event, payload)
   };
-
-  let cues: CuePoint[] = [
-    { time: 10, payload: { type: 'text', content: 'This is a timed message!' } },
-    { time: 25, payload: { type: 'quiz', question: 'What is Svelte?' } }
-  ];
-
-  function handleAnalyticsEvent(event: CustomEvent<{ event: string; payload?: any }>) {
-    console.log('Analytics Event:', event.detail.event, event.detail.payload);
-  }
 </script>
 
-<InteractiveVideo
-  {videoUrl}
-  {cues}
-  autoplay
-  loop
-  on:analyticsEvent={handleAnalyticsEvent}
+<div
+  use:InteractiveVideo={playerOptions}
+  on:analyticsEvent={(event) => console.log('Analytics event:', event.detail)}
 />
 ```
+
+### Live session sync and decision persistence
+
+The package exports a Svelte action. Attach it to the element that should host the
+player, and pass Core's live-sync configuration and decision adapter as action props.
+The adapters are read on initialization; updating them does not recreate the player.
+
+```svelte
+<script lang="ts">
+  import InteractiveVideo, {
+    type InteractiveVideoProps,
+    type LiveSyncConfig
+  } from '@interactive-video-labs/svelte';
+  import { RemoteApiDecisionAdapter, WebSocketSyncTransport } from '@interactive-video-labs/core';
+
+  let syncToLive = () => {};
+  const liveSync: LiveSyncConfig = {
+    adapter: new WebSocketSyncTransport({
+      url: 'wss://example.com/live',
+      roomId: 'lesson-42'
+    }),
+    role: 'participant'
+  };
+  const decisionAdapter = new RemoteApiDecisionAdapter({
+    baseUrl: 'https://example.com/api',
+    sessionId: 'lesson-42',
+    userId: 'student-7'
+  });
+  const playerOptions: InteractiveVideoProps = {
+    videoUrl: 'https://example.com/lesson.mp4',
+    liveSync,
+    decisionAdapter,
+    onPlayerReady: (_player, controls) => {
+      syncToLive = controls.syncToLive;
+    },
+    onRoomStateChange: (state) => console.log('Room hydrated:', state),
+    onSyncStateChange: (status) => console.log('Sync status:', status)
+  };
+</script>
+
+<div
+  use:InteractiveVideo={playerOptions}
+  on:playbackSync={(event) => console.log('Playback update:', event.detail)}
+  on:pollTally={(event) => console.log('Poll tally:', event.detail)}
+  on:analyticsUpdate={(event) => console.log('Live analytics:', event.detail)}
+  on:cueTriggered={(event) => console.log('Cue:', event.detail)}
+  on:nodeEntered={(event) => console.log('Node:', event.detail)}
+  on:presenceUpdate={(event) => console.log('Presence:', event.detail)}
+/>
+<button on:click={syncToLive}>Sync to live</button>
+```
+
+### Live sync options
+
+- `liveSync`: `LiveSyncConfig` containing a `LiveSyncAdapter`, optional role, and drift tolerance.
+- `decisionAdapter`: a Core `DecisionAdapter` implementation for decision persistence.
+- `onPlayerReady(player, controls)`: receives the player and an imperative `syncToLive()` control.
+- Live events are also dispatched from the action element as `liveSyncEvent`,
+  `roomStateChange`, `syncStateChange`, `playbackSync`, `pollTally`, `decisionSubmitted`,
+  `analyticsUpdate`, `cueTriggered`, `nodeEntered`, and `presenceUpdate`.
 
 ## API Reference
 
 ### Props
 
-| Prop             | Type                                      | Required | Default | Description                                                                 |
-| ---------------- | ----------------------------------------- | -------- | ------- | --------------------------------------------------------------------------- |
-| `videoUrl`       | `string`                                  | `true`   | —       | The URL of the video to be loaded.                                          |
-| `cues`           | `CuePoint[]`                              | `false`  | `[]`    | An array of cue points for interactive events. Reactive/updated at runtime. |
-| `translations`   | `Translations`                            | `false`  | `{}`    | Translations for the player UI.                                             |
-| `autoplay`       | `boolean`                                 | `false`  | `false` | Whether the video should start playing automatically.                       |
-| `loop`           | `boolean`                                 | `false`  | `false` | Whether the video should loop.                                              |
-| `locale`         | `string`                                  | `false`  | `'en'`  | The locale to be used for the player (e.g., `'en'`, `'es'`).                |
-| `bind:playerRef` | `Player` (`@interactive-video-labs/core`) | `false`  | —       | Two-way bind to access the underlying core player instance.                 |
+| Prop              | Type                         | Required | Default | Description                                                                 |
+| ----------------- | ---------------------------- | -------- | ------- | --------------------------------------------------------------------------- |
+| `videoUrl`        | `string`                     | `true`   | —       | The URL of the video to be loaded.                                          |
+| `cues`            | `CuePoint[]`                 | `false`  | `[]`    | An array of cue points for interactive events. Reactive/updated at runtime. |
+| `translations`    | `Translations`               | `false`  | `{}`    | Translations for the player UI.                                             |
+| `autoplay`        | `boolean`                    | `false`  | `false` | Whether the video should start playing automatically.                       |
+| `loop`            | `boolean`                    | `false`  | `false` | Whether the video should loop.                                              |
+| `locale`          | `string`                     | `false`  | `'en'`  | The locale to be used for the player (e.g., `'en'`, `'es'`).                |
+| `liveSync`        | `LiveSyncConfig`             | `false`  | —       | Live synchronization adapter, role, and drift tolerance.                    |
+| `decisionAdapter` | `DecisionAdapter`            | `false`  | —       | Adapter used to persist interaction decisions.                              |
+| `onPlayerReady`   | `(player, controls) => void` | `false`  | —       | Receives the player and a `syncToLive()` control after initialization.      |
 
-> Any additional attributes supported by `@interactive-video-labs/core` will be forwarded to the player configuration.
+Other `PlayerConfig` options are passed through to Core. `cues` and `translations`
+can be updated without recreating the player.
 
 ### Events
 

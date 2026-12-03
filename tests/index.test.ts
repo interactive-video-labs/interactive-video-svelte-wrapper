@@ -2,6 +2,7 @@ import { vi } from 'vitest';
 import { onMount, onDestroy } from 'svelte';
 import InteractiveVideo from '../src/lib/index';
 import { IVLabsPlayer } from '@interactive-video-labs/core';
+import type { DecisionAdapter, LiveSyncConfig } from '@interactive-video-labs/core';
 
 // Mock svelte lifecycle functions
 vi.mock('svelte', async (importOriginal) => {
@@ -23,6 +24,9 @@ vi.mock('@interactive-video-labs/core', async (importOriginal) => {
       loadCues: vi.fn(),
       loadTranslations: vi.fn(),
       on: vi.fn(),
+      onLiveSyncEvent: vi.fn(() => vi.fn()),
+      onLiveSyncStatus: vi.fn(() => vi.fn()),
+      syncToLive: vi.fn(),
     })),
   };
 });
@@ -94,5 +98,145 @@ describe('InteractiveVideo Svelte Action', () => {
       'en',
       newProps.translations,
     );
+  });
+
+  test('passes live sync and decision adapters without reinitializing on update', () => {
+    const liveSync: LiveSyncConfig = {
+      adapter: {
+        connect: vi.fn(),
+        send: vi.fn().mockResolvedValue(undefined),
+        disconnect: vi.fn(),
+      },
+    };
+    const decisionAdapter: DecisionAdapter = {
+      saveDecision: vi.fn().mockResolvedValue(undefined),
+      getDecisionHistory: vi.fn().mockResolvedValue([]),
+      clearDecisionHistory: vi.fn().mockResolvedValue(undefined),
+    };
+    const props = {
+      videoUrl: 'https://example.com/video.mp4',
+      targetElementId: 'test-player-target',
+      liveSync,
+      decisionAdapter,
+    };
+    const action = InteractiveVideo(mockNode, props);
+
+    expect(IVLabsPlayer).toHaveBeenCalledWith(
+      'test-player-target',
+      expect.objectContaining({ liveSync, decisionAdapter }),
+    );
+
+    action.update({ ...props, liveSync: undefined, decisionAdapter: undefined });
+    expect(IVLabsPlayer).toHaveBeenCalledTimes(1);
+  });
+
+  test('forwards live events to callbacks and DOM events', () => {
+    const onRoomStateChange = vi.fn();
+    const onAnalyticsEvent = vi.fn();
+    const onPlaybackSync = vi.fn();
+    const onPollTally = vi.fn();
+    const onDecisionSubmitted = vi.fn();
+    const onAnalyticsUpdate = vi.fn();
+    const onCueTriggered = vi.fn();
+    const onNodeEntered = vi.fn();
+    const onPresenceUpdate = vi.fn();
+    const onSyncStateChange = vi.fn();
+    const props = {
+      videoUrl: 'https://example.com/video.mp4',
+      targetElementId: 'test-player-target',
+      onAnalyticsEvent,
+      onRoomStateChange,
+      onPlaybackSync,
+      onPollTally,
+      onDecisionSubmitted,
+      onAnalyticsUpdate,
+      onCueTriggered,
+      onNodeEntered,
+      onPresenceUpdate,
+      onSyncStateChange,
+    };
+    const roomStateEvent = vi.fn();
+    const liveSyncEvent = vi.fn();
+    mockNode.addEventListener('roomStateChange', roomStateEvent);
+    mockNode.addEventListener('liveSyncEvent', liveSyncEvent);
+
+    InteractiveVideo(mockNode, props);
+
+    const player = vi.mocked(IVLabsPlayer).mock.results[0].value;
+    const eventHandler = player.onLiveSyncEvent.mock.calls[0][0];
+    const statusHandler = player.onLiveSyncStatus.mock.calls[0][0];
+    const analyticsPayload = { value: 1 };
+    player.on.mock.calls[0][1](analyticsPayload);
+    const roomState = { videoTimestamp: 12, serverTimestamp: 1000, isPlaying: true };
+    const playback = {
+      action: 'seek' as const,
+      videoTimestamp: 14,
+      serverTimestamp: 1200,
+      isPlaying: true,
+    };
+    const tally = { cueId: 'poll-1', counts: { yes: 3 } };
+    const decision = {
+      decision: { cueId: 'cue-1', choice: 'yes', timestamp: 1200 },
+      aggregateCounts: { yes: 3 },
+    };
+    const analytics = { data: { views: 5 } };
+    const cue = { cueId: 'cue-1' };
+    const node = { nodeId: 'node-1' };
+    const presence = { participants: [{ id: 'viewer-1' }] };
+
+    eventHandler({ type: 'room:state', payload: roomState });
+    eventHandler({ type: 'playback:sync', payload: playback });
+    eventHandler({ type: 'poll:tally', payload: tally });
+    eventHandler({ type: 'decision:submitted', payload: decision });
+    eventHandler({ type: 'analytics:updated', payload: analytics });
+    eventHandler({ type: 'cue:triggered', payload: cue });
+    eventHandler({ type: 'node:entered', payload: node });
+    eventHandler({ type: 'presence:update', payload: presence });
+    statusHandler({ status: 'connected' });
+
+    expect(onRoomStateChange).toHaveBeenCalledWith(roomState);
+    expect(onAnalyticsEvent).toHaveBeenCalledWith('PLAYER_LOADED', analyticsPayload);
+    expect(onPlaybackSync).toHaveBeenCalledWith(playback);
+    expect(onPollTally).toHaveBeenCalledWith(tally);
+    expect(onDecisionSubmitted).toHaveBeenCalledWith(decision);
+    expect(onAnalyticsUpdate).toHaveBeenCalledWith(analytics);
+    expect(onCueTriggered).toHaveBeenCalledWith(cue);
+    expect(onNodeEntered).toHaveBeenCalledWith(node);
+    expect(onPresenceUpdate).toHaveBeenCalledWith(presence);
+    expect(onSyncStateChange).toHaveBeenCalledWith({ status: 'connected' });
+    expect(roomStateEvent.mock.calls[0][0].detail).toEqual(roomState);
+    expect(liveSyncEvent.mock.calls[0][0].detail).toEqual({
+      type: 'room:state',
+      payload: roomState,
+    });
+  });
+
+  test('exposes syncToLive and unsubscribes live listeners before destroying the player', () => {
+    const onPlayerReady = vi.fn();
+    const action = InteractiveVideo(mockNode, {
+      videoUrl: 'https://example.com/video.mp4',
+      targetElementId: 'test-player-target',
+      onPlayerReady,
+    });
+    const player = vi.mocked(IVLabsPlayer).mock.results[0].value;
+    const controls = onPlayerReady.mock.calls[0][1];
+    const unsubscribeEvent = player.onLiveSyncEvent.mock.results[0].value;
+    const unsubscribeStatus = player.onLiveSyncStatus.mock.results[0].value;
+
+    controls.syncToLive();
+    action.syncToLive();
+    expect(player.syncToLive).toHaveBeenCalledTimes(2);
+
+    action.destroy();
+    action.destroy();
+    expect(unsubscribeEvent).toHaveBeenCalledOnce();
+    expect(unsubscribeStatus).toHaveBeenCalledOnce();
+    expect(unsubscribeEvent.mock.invocationCallOrder[0]).toBeLessThan(
+      player.destroy.mock.invocationCallOrder[0],
+    );
+    expect(unsubscribeStatus.mock.invocationCallOrder[0]).toBeLessThan(
+      player.destroy.mock.invocationCallOrder[0],
+    );
+    expect(player.destroy).toHaveBeenCalledOnce();
   });
 });
