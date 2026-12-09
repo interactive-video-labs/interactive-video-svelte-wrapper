@@ -70,7 +70,7 @@
     "vitest": "^3.2.7"
   },
   "peerDependencies": {
-    "@interactive-video-labs/core": "^0.3.1"
+    "@interactive-video-labs/core": "^0.3.7"
   },
   "engines": {
     "node": ">=18"

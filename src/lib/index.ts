@@ -26,9 +26,11 @@ export type {
   LiveSyncStatusEvent,
   PlaybackProgress,
   PlayerConfig,
+  PlayerProtectionConfig,
   RemoteApiDecisionAdapterOptions,
   RemoteApiSyncEvent,
   RemoteApiSyncOperation,
+  StreamTokenRefreshResult,
   WebSocketSyncTransportOptions,
 } from '@interactive-video-labs/core';
 
@@ -68,8 +70,9 @@ export interface InteractiveVideoProps extends Omit<
 }
 
 /**
- * Wraps IVLabsPlayer as a Svelte action. Live sync and decision adapters are
- * read during initialization; updating them does not recreate the player.
+ * Wraps IVLabsPlayer as a Svelte action. Live sync, decision adapters, and
+ * protection settings are read during initialization without recreating the
+ * player when props update.
  */
 export default function InteractiveVideo(node: HTMLElement, initialProps: InteractiveVideoProps) {
   let player: IVLabsPlayer | null = null;
@@ -117,6 +120,7 @@ export default function InteractiveVideo(node: HTMLElement, initialProps: Intera
       decisionAdapterType: props.decisionAdapterType,
       decisionAdapter: props.decisionAdapter,
       liveSync: props.liveSync,
+      protection: props.protection,
     };
 
     try {
