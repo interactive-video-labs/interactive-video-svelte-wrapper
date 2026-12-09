@@ -130,6 +130,39 @@ describe('InteractiveVideo Svelte Action', () => {
     expect(IVLabsPlayer).toHaveBeenCalledTimes(1);
   });
 
+  test('passes protection options without reinitializing when props update', () => {
+    const protection = {
+      preventContextMenu: true,
+      disableDownloadAttribute: true,
+      disablePictureInPicture: true,
+      blockSaveShortcut: true,
+      watermark: {
+        enabled: true,
+        text: 'viewer-123',
+        opacity: 0.15,
+      },
+      expiresAt: Date.now() + 60_000,
+      onStreamTokenExpiring: vi.fn().mockResolvedValue('https://example.com/refreshed.m3u8'),
+    };
+    const props = {
+      videoUrl: 'https://example.com/video.m3u8',
+      targetElementId: 'test-player-target',
+      protection,
+    };
+    const action = InteractiveVideo(mockNode, props);
+
+    expect(IVLabsPlayer).toHaveBeenCalledWith(
+      'test-player-target',
+      expect.objectContaining({ protection }),
+    );
+
+    action.update({
+      ...props,
+      protection: { ...protection, watermark: { enabled: true, text: 'viewer-456' } },
+    });
+    expect(IVLabsPlayer).toHaveBeenCalledTimes(1);
+  });
+
   test('forwards live events to callbacks and DOM events', () => {
     const onRoomStateChange = vi.fn();
     const onAnalyticsEvent = vi.fn();

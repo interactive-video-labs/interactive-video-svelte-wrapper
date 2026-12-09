@@ -138,6 +138,53 @@ The adapters are read on initialization; updating them does not recreate the pla
   `roomStateChange`, `syncStateChange`, `playbackSync`, `pollTally`, `decisionSubmitted`,
   `analyticsUpdate`, `cueTriggered`, `nodeEntered`, and `presenceUpdate`.
 
+### Content protection and signed stream URLs
+
+Pass Core's `PlayerProtectionConfig` through the `protection` prop to enable
+client-side download deterrents and token refresh. These options are deterrents,
+not a substitute for server-side authorization or DRM. The protection settings
+are applied when the player is initialized; updating them does not recreate the
+player.
+
+```svelte
+<script lang="ts">
+  import InteractiveVideo, {
+    type InteractiveVideoProps,
+    type PlayerProtectionConfig
+  } from '@interactive-video-labs/svelte';
+
+  const protection: PlayerProtectionConfig = {
+    preventContextMenu: true,
+    disableDownloadAttribute: true,
+    disablePictureInPicture: true,
+    blockSaveShortcut: true,
+    watermark: {
+      enabled: true,
+      text: 'user_1042 • session_89a',
+      opacity: 0.15
+    },
+    expiresAt: Date.now() + 5 * 60 * 1000,
+    onStreamTokenExpiring: async () => {
+      const response = await fetch('/api/ivl/stream-token');
+      const { signedUrl } = await response.json();
+      return signedUrl;
+    }
+  };
+
+  const playerOptions: InteractiveVideoProps = {
+    videoUrl: 'https://cdn.example.com/streams/lesson-1/master.m3u8?token=initial_token',
+    protection
+  };
+</script>
+
+<div use:InteractiveVideo={playerOptions} />
+```
+
+`onStreamTokenExpiring` receives Core's refresh context and may return a signed
+URL string or a `StreamTokenRefreshResult`. Set `expiresAt` so Core can schedule
+the refresh callback. Core clears its protection listeners and refresh timer
+when the player is destroyed.
+
 ## API Reference
 
 ### Props
@@ -152,6 +199,7 @@ The adapters are read on initialization; updating them does not recreate the pla
 | `locale`          | `string`                     | `false`  | `'en'`  | The locale to be used for the player (e.g., `'en'`, `'es'`).                |
 | `liveSync`        | `LiveSyncConfig`             | `false`  | —       | Live synchronization adapter, role, and drift tolerance.                    |
 | `decisionAdapter` | `DecisionAdapter`            | `false`  | —       | Adapter used to persist interaction decisions.                              |
+| `protection`      | `PlayerProtectionConfig`      | `false`  | —       | Client-side download deterrents and signed-stream token refresh settings.   |
 | `onPlayerReady`   | `(player, controls) => void` | `false`  | —       | Receives the player and a `syncToLive()` control after initialization.      |
 
 Other `PlayerConfig` options are passed through to Core. `cues` and `translations`
