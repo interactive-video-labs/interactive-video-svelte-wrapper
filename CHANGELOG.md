@@ -1,3 +1,39 @@
+## v0.3.1 2026-12-09
+
+### Added
+
+- add content protection options and update player initialization logic
+- add manual trigger for release workflow and update release type handling
+
+### Changed
+
+- Merge pull request #158 from taj54/main
+- main' into main
+- update IVLabsPlayer mock implementation for consistency
+- Merge pull request #157 from taj54/main
+- main' into main
+- update pnpm workspace configuration to include tinypool version override
+- Merge pull request #156 from taj54/main
+- Merge pull request #154 from taj54/main
+- Refactor code structure for improved readability and maintainability
+- Merge pull request #152 from taj54/main
+- remove renovate configuration file
+- Merge pull request #150 from interactive-video-labs/dependabot/npm_and_yarn/cross-spawn-7.1.2
+- bump cross-spawn from 7.0.6 to 7.1.2
+- Merge pull request #149 from interactive-video-labs/alert-autofix-1
+- Workflow does not contain permissions
+- Merge pull request #147 from taj54/main
+- main' into main
+- update dependabot configuration for npm and GitHub Actions
+- Merge pull request #146 from taj54/main
+- main' into main
+- update logo source and add badges for code of conduct, security policy, stars, open issues, and last commit
+- Fix formatting in dependabot.yml
+- Merge pull request #144 from taj54/main
+- add security policy and vulnerability reporting guidelines
+- Merge pull request #142 from interactive-video-labs/renovate/pnpm-12.x
+- update pnpm to v12.26.0
+
 ## v0.3.0 2026-12-03
 
 ### Added
