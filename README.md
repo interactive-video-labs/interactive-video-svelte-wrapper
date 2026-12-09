@@ -199,7 +199,7 @@ when the player is destroyed.
 | `locale`          | `string`                     | `false`  | `'en'`  | The locale to be used for the player (e.g., `'en'`, `'es'`).                |
 | `liveSync`        | `LiveSyncConfig`             | `false`  | —       | Live synchronization adapter, role, and drift tolerance.                    |
 | `decisionAdapter` | `DecisionAdapter`            | `false`  | —       | Adapter used to persist interaction decisions.                              |
-| `protection`      | `PlayerProtectionConfig`      | `false`  | —       | Client-side download deterrents and signed-stream token refresh settings.   |
+| `protection`      | `PlayerProtectionConfig`     | `false`  | —       | Client-side download deterrents and signed-stream token refresh settings.   |
 | `onPlayerReady`   | `(player, controls) => void` | `false`  | —       | Receives the player and a `syncToLive()` control after initialization.      |
 
 Other `PlayerConfig` options are passed through to Core. `cues` and `translations`
