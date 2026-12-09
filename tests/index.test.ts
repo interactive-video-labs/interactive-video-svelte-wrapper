@@ -19,15 +19,17 @@ vi.mock('@interactive-video-labs/core', async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    IVLabsPlayer: vi.fn(() => ({
-      destroy: vi.fn(),
-      loadCues: vi.fn(),
-      loadTranslations: vi.fn(),
-      on: vi.fn(),
-      onLiveSyncEvent: vi.fn(() => vi.fn()),
-      onLiveSyncStatus: vi.fn(() => vi.fn()),
-      syncToLive: vi.fn(),
-    })),
+    IVLabsPlayer: vi.fn(function () {
+      return {
+        destroy: vi.fn(),
+        loadCues: vi.fn(),
+        loadTranslations: vi.fn(),
+        on: vi.fn(),
+        onLiveSyncEvent: vi.fn(() => vi.fn()),
+        onLiveSyncStatus: vi.fn(() => vi.fn()),
+        syncToLive: vi.fn(),
+      };
+    }),
   };
 });
 
