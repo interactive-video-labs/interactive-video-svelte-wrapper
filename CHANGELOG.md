@@ -1,3 +1,25 @@
+## v0.4.0 — 2026-12-30
+
+### ✨ Features
+
+- support signed-URL pre-refresh, multi-CDN failover, and protection hooks (`73450e6`)
+
+### 🔧 Chores & Dependencies
+
+- **deps-dev:** bump the dev-dependencies group with 6 updates (`9afc9cf`)
+- **deps-dev:** bump the dev-dependencies group with 7 updates (`ac02bd3`)
+- **deps:** bump taj54/universal-version-bump from 1.7.0 to 1.7.2 (`342a52d`)
+- **deps-dev:** bump jsdom (`c3a9104`)
+
+### 📝 Other Changes
+
+- Merge pull request #167 from taj54/main (`0e3ce55`)
+- //github.com/taj54/interactive-video-svelte-wrapper (`5e2fb02`)
+- Merge pull request #166 from interactive-video-labs/dependabot/npm_and_yarn/dev-dependencies-8a7823da5b (`c2a9835`)
+- Merge pull request #165 from interactive-video-labs/dependabot/npm_and_yarn/dev-dependencies-6ca879d4d7 (`0b5949d`)
+- Merge pull request #164 from interactive-video-labs/dependabot/github_actions/taj54/universal-version-bump-1.7.2 (`a1c12a2`)
+- Merge pull request #162 from interactive-video-labs/dependabot/npm_and_yarn/dev-dependencies-22afab3487 (`87bf18b`)
+
 ## v0.3.2 2026-12-12
 
 ### Changed
