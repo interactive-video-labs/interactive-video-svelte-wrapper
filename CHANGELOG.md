@@ -1,3 +1,14 @@
+## v0.3.2 2026-12-12
+
+### Changed
+
+- Merge pull request #160 from taj54/main
+- update pnpm to version 12.29.0 in workflows and package files
+
+### Fixed
+
+- update logo image URL in README.md
+
 ## v0.3.1 2026-12-09
 
 ### Added
