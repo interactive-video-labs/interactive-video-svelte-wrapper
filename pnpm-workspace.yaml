@@ -5,4 +5,4 @@ overrides:
   tinypool: '>=2.1.2'
 
 minimumReleaseAgeExclude:
-  - '@interactive-video-labs/core@0.3.0 || 0.3.1'
+  - '@interactive-video-labs/core@0.3.0 || 0.3.1 || 0.4.0'
