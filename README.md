@@ -29,7 +29,7 @@
 
 Welcome to `@interactive-video-labs/svelte` — a lightweight Svelte wrapper around the `@interactive-video-labs/core` engine for cue-driven interactive video experiences.
 
-This wrapper enables seamless integration of interactive video players into Svelte applications using idiomatic props and DOM events, while staying close to the underlying core engine API.
+This wrapper enables seamless integration of interactive video players into Svelte applications using idiomatic action props and DOM events, while staying close to the underlying core engine API.
 
 ---
 
@@ -38,8 +38,10 @@ This wrapper enables seamless integration of interactive video players into Svel
 - **Declarative Props**: Pass player configuration to the Svelte action.
 - **DOM Events**: Listen to player events on the element using the action.
 - **Dynamic Content**: Update cue points and translations reactively.
+- **Content Protection & Delivery Recovery**: Supports signed-URL pre-refresh, multi-CDN `fallbackUrls` failover, `401`/`403` recovery, and host-decoupled request/event hooks.
+- **Leak-Free Lifecycle**: Protection hook references stay synced across action `update()` calls without recreating the player, and `destroy()` clears hook references, listeners, timers, and player state cleanly.
 - **Direct Player Access**: Receive the core player and `syncToLive()` control through `onPlayerReady`.
-- **TypeScript Support**: Fully typed for a better DX.
+- **TypeScript Support**: Fully typed with re-exported core, protection, failover, and hook types.
 
 ## Installation
 
@@ -56,6 +58,14 @@ npm install @interactive-video-labs/svelte @interactive-video-labs/core svelte
 yarn add @interactive-video-labs/svelte @interactive-video-labs/core svelte
 ```
 
+## Examples
+
+Runnable reference examples are included in the [`examples/`](./examples) directory:
+
+- [`examples/basic.svelte`](./examples/basic.svelte) — Basic player setup with cues, translations, and analytics events.
+- [`examples/live-sync.svelte`](./examples/live-sync.svelte) — Live session sync, room events, and decision persistence.
+- [`examples/content-protection.svelte`](./examples/content-protection.svelte) — Signed-URL pre-refresh, multi-CDN `fallbackUrls`, `401`/`403` recovery, `resolveMediaRequest`, `onProtectionEvent`, and reactive hook updates.
+
 ## Basic Usage
 
 Here’s a simple example of how to use the Svelte action in a Svelte app.
@@ -68,7 +78,7 @@ Here’s a simple example of how to use the Svelte action in a Svelte app.
   const playerOptions: InteractiveVideoProps = {
     videoUrl: 'https://example.com/my-video.mp4',
     autoplay: true,
-    onAnalyticsEvent: (event, payload) => console.log(event, payload)
+    onAnalyticsEvent: (event, payload) => console.log(event, payload),
   };
 </script>
 
@@ -88,7 +98,7 @@ The adapters are read on initialization; updating them does not recreate the pla
 <script lang="ts">
   import InteractiveVideo, {
     type InteractiveVideoProps,
-    type LiveSyncConfig
+    type LiveSyncConfig,
   } from '@interactive-video-labs/svelte';
   import { RemoteApiDecisionAdapter, WebSocketSyncTransport } from '@interactive-video-labs/core';
 
@@ -96,14 +106,14 @@ The adapters are read on initialization; updating them does not recreate the pla
   const liveSync: LiveSyncConfig = {
     adapter: new WebSocketSyncTransport({
       url: 'wss://example.com/live',
-      roomId: 'lesson-42'
+      roomId: 'lesson-42',
     }),
-    role: 'participant'
+    role: 'participant',
   };
   const decisionAdapter = new RemoteApiDecisionAdapter({
     baseUrl: 'https://example.com/api',
     sessionId: 'lesson-42',
-    userId: 'student-7'
+    userId: 'student-7',
   });
   const playerOptions: InteractiveVideoProps = {
     videoUrl: 'https://example.com/lesson.mp4',
@@ -113,7 +123,7 @@ The adapters are read on initialization; updating them does not recreate the pla
       syncToLive = controls.syncToLive;
     },
     onRoomStateChange: (state) => console.log('Room hydrated:', state),
-    onSyncStateChange: (status) => console.log('Sync status:', status)
+    onSyncStateChange: (status) => console.log('Sync status:', status),
   };
 </script>
 
@@ -138,22 +148,70 @@ The adapters are read on initialization; updating them does not recreate the pla
   `roomStateChange`, `syncStateChange`, `playbackSync`, `pollTally`, `decisionSubmitted`,
   `analyticsUpdate`, `cueTriggered`, `nodeEntered`, and `presenceUpdate`.
 
-### Content protection and signed stream URLs
+### Content protection, signed-URL pre-refresh, multi-CDN failover & request hooks
 
-Pass Core's `PlayerProtectionConfig` through the `protection` prop to enable
-client-side download deterrents and token refresh. These options are deterrents,
-not a substitute for server-side authorization or DRM. The protection settings
-are applied when the player is initialized; updating them does not recreate the
-player.
+Pass `PlayerProtectionConfig` through the `protection` prop to enable client-side
+download deterrents, proactive signed-URL pre-refresh, multi-CDN `fallbackUrls`,
+`401`/`403` recovery, and host-decoupled media request hooks. These options are
+deterrents and delivery helpers, not a substitute for server-side authorization or DRM.
+
+Protection hook callbacks (`onStreamTokenExpiring`, `resolveMediaRequest`, and
+`onProtectionEvent`) are routed through stable wrapper functions backed by mutable
+refs. When the Svelte action's `update(options)` handler runs, the latest hook
+references are synced immediately without recreating the player or leaking timers
+and listeners. Calling `destroy()` (or unmounting the element) clears all hook
+references, unsubscribes all listeners, and tears down the player instance.
 
 ```svelte
 <script lang="ts">
   import InteractiveVideo, {
+    type CdnCandidate,
     type InteractiveVideoProps,
-    type PlayerProtectionConfig
+    type MediaRequestContext,
+    type MediaRequestOverride,
+    type PlayerProtectionConfig,
+    type ProtectionEvent,
+    type StreamTokenRefreshContext,
+    type StreamTokenRefreshResult,
   } from '@interactive-video-labs/svelte';
 
-  const protection: PlayerProtectionConfig = {
+  const fallbackUrls: CdnCandidate[] = [
+    {
+      id: 'backup-cdn-us',
+      url: 'https://backup-us.cdn.example.com/streams/lesson-1/master.m3u8?token=backup_token',
+      expiresAt: Date.now() + 5 * 60 * 1000,
+    },
+  ];
+
+  async function onStreamTokenExpiring(
+    context: StreamTokenRefreshContext,
+  ): Promise<StreamTokenRefreshResult> {
+    const response = await fetch('/api/ivl/stream-token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        videoUrl: context.videoUrl,
+        reason: context.reason,
+        failedUrl: context.failedUrl,
+        statusCode: context.statusCode,
+      }),
+    });
+    return response.json();
+  }
+
+  function resolveMediaRequest(context: MediaRequestContext): MediaRequestOverride {
+    return {
+      url: context.url,
+      headers: { Authorization: 'Bearer session_token' },
+      credentials: 'include',
+    };
+  }
+
+  function onProtectionEvent(event: ProtectionEvent) {
+    console.log('Protection event:', event.type, event.detail);
+  }
+
+  $: protection = {
     preventContextMenu: true,
     disableDownloadAttribute: true,
     disablePictureInPicture: true,
@@ -161,49 +219,86 @@ player.
     watermark: {
       enabled: true,
       text: 'user_1042 • session_89a',
-      opacity: 0.15
+      opacity: 0.15,
     },
     expiresAt: Date.now() + 5 * 60 * 1000,
-    onStreamTokenExpiring: async () => {
-      const response = await fetch('/api/ivl/stream-token');
-      const { signedUrl } = await response.json();
-      return signedUrl;
-    }
-  };
+    refreshBeforeExpiryMs: 30_000,
+    prefetchLeadMs: 60_000,
+    fallbackUrls,
+    cdnCooldownMs: 30_000,
+    maxUnauthorizedRetries: 2,
+    onStreamTokenExpiring,
+    resolveMediaRequest,
+    onProtectionEvent,
+  } satisfies PlayerProtectionConfig;
 
-  const playerOptions: InteractiveVideoProps = {
-    videoUrl: 'https://cdn.example.com/streams/lesson-1/master.m3u8?token=initial_token',
-    protection
-  };
+  $: playerOptions = {
+    videoUrl: 'https://primary.cdn.example.com/streams/lesson-1/master.m3u8?token=initial_token',
+    protection,
+  } satisfies InteractiveVideoProps;
 </script>
 
 <div use:InteractiveVideo={playerOptions} />
 ```
 
-`onStreamTokenExpiring` receives Core's refresh context and may return a signed
-URL string or a `StreamTokenRefreshResult`. Set `expiresAt` so Core can schedule
-the refresh callback. Core clears its protection listeners and refresh timer
-when the player is destroyed.
+#### Protection & failover options
+
+| Option                     | Type                                                                                         | Description                                                                         |
+| -------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `preventContextMenu`       | `boolean`                                                                                    | Blocks the right-click context menu on the player.                                  |
+| `disableDownloadAttribute` | `boolean`                                                                                    | Adds `nodownload` to the video `controlsList`.                                      |
+| `disablePictureInPicture`  | `boolean`                                                                                    | Disables Picture-in-Picture mode.                                                   |
+| `blockSaveShortcut`        | `boolean`                                                                                    | Intercepts common save shortcuts (`Ctrl+S` / `Cmd+S`).                              |
+| `watermark`                | `WatermarkConfig`                                                                            | Optional watermark overlay (`enabled`, `text`, `opacity`).                          |
+| `expiresAt`                | `number \| Date`                                                                             | Expiration timestamp of the current signed stream URL.                              |
+| `refreshBeforeExpiryMs`    | `number`                                                                                     | How early before expiry to trigger `onStreamTokenExpiring`.                         |
+| `prefetchLeadMs`           | `number`                                                                                     | Lead time before expiry to pre-fetch a fresh signed URL.                            |
+| `fallbackUrls`             | `CdnCandidate[]`                                                                             | Alternate CDN candidates for multi-CDN failover.                                    |
+| `cdnCooldownMs`            | `number`                                                                                     | Cooldown duration before retrying a failed CDN candidate.                           |
+| `maxUnauthorizedRetries`   | `number`                                                                                     | Maximum recovery attempts after `401`/`403` responses.                              |
+| `onStreamTokenExpiring`    | `(context: StreamTokenRefreshContext) => string \| StreamTokenRefreshResult \| Promise<...>` | Callback invoked on prefetch, expiry, unauthorized response, or CDN failover.       |
+| `resolveMediaRequest`      | `(context: MediaRequestContext) => MediaRequestOverride \| void \| Promise<...>`             | Hook to override URL, headers, or credentials before issuing a media request.       |
+| `onProtectionEvent`        | `(event: ProtectionEvent) => void`                                                           | Lifecycle observer for prefetch, token refresh, failover, recovery, and deterrents. |
 
 ## API Reference
 
 ### Props
 
-| Prop              | Type                         | Required | Default | Description                                                                 |
-| ----------------- | ---------------------------- | -------- | ------- | --------------------------------------------------------------------------- |
-| `videoUrl`        | `string`                     | `true`   | —       | The URL of the video to be loaded.                                          |
-| `cues`            | `CuePoint[]`                 | `false`  | `[]`    | An array of cue points for interactive events. Reactive/updated at runtime. |
-| `translations`    | `Translations`               | `false`  | `{}`    | Translations for the player UI.                                             |
-| `autoplay`        | `boolean`                    | `false`  | `false` | Whether the video should start playing automatically.                       |
-| `loop`            | `boolean`                    | `false`  | `false` | Whether the video should loop.                                              |
-| `locale`          | `string`                     | `false`  | `'en'`  | The locale to be used for the player (e.g., `'en'`, `'es'`).                |
-| `liveSync`        | `LiveSyncConfig`             | `false`  | —       | Live synchronization adapter, role, and drift tolerance.                    |
-| `decisionAdapter` | `DecisionAdapter`            | `false`  | —       | Adapter used to persist interaction decisions.                              |
-| `protection`      | `PlayerProtectionConfig`     | `false`  | —       | Client-side download deterrents and signed-stream token refresh settings.   |
-| `onPlayerReady`   | `(player, controls) => void` | `false`  | —       | Receives the player and a `syncToLive()` control after initialization.      |
+| Prop              | Type                         | Required | Default | Description                                                                          |
+| ----------------- | ---------------------------- | -------- | ------- | ------------------------------------------------------------------------------------ |
+| `videoUrl`        | `string`                     | `true`   | —       | The URL of the video to be loaded.                                                   |
+| `cues`            | `CuePoint[]`                 | `false`  | `[]`    | An array of cue points for interactive events. Reactive/updated at runtime.          |
+| `translations`    | `Translations`               | `false`  | `{}`    | Translations for the player UI.                                                      |
+| `autoplay`        | `boolean`                    | `false`  | `false` | Whether the video should start playing automatically.                                |
+| `loop`            | `boolean`                    | `false`  | `false` | Whether the video should loop.                                                       |
+| `locale`          | `string`                     | `false`  | `'en'`  | The locale to be used for the player (e.g., `'en'`, `'es'`).                         |
+| `liveSync`        | `LiveSyncConfig`             | `false`  | —       | Live synchronization adapter, role, and drift tolerance.                             |
+| `decisionAdapter` | `DecisionAdapter`            | `false`  | —       | Adapter used to persist interaction decisions.                                       |
+| `protection`      | `PlayerProtectionConfig`     | `false`  | —       | Deterrents, signed-URL pre-refresh, multi-CDN failover, recovery, and request hooks. |
+| `onPlayerReady`   | `(player, controls) => void` | `false`  | —       | Receives the player and a `syncToLive()` control after initialization.               |
 
-Other `PlayerConfig` options are passed through to Core. `cues` and `translations`
-can be updated without recreating the player.
+Other `PlayerConfig` options are passed through to Core. `cues`, `translations`,
+event callbacks, and protection hook references are updated cleanly via the action
+`update()` handler without recreating the player.
+
+### Exported Types
+
+In addition to core types (`PlayerConfig`, `CuePoint`, `Translations`, `Decision`,
+`DecisionAdapter`, `LiveSyncConfig`, `LiveSyncEvent`, etc.), the package exports:
+
+- `PlayerProtectionConfig` / `ProtectionConfig`
+- `WatermarkConfig` / `PlayerProtectionWatermarkConfig`
+- `CdnCandidate`
+- `RefreshReason`
+- `StreamTokenRefreshContext`
+- `StreamTokenRefreshResult`
+- `MediaRequestKind`
+- `MediaRequestContext`
+- `MediaRequestOverride`
+- `ProtectionEventType`
+- `ProtectionEvent`
+- `InteractiveVideoControls`
+- `InteractiveVideoProps`
 
 ### Events
 
@@ -235,46 +330,13 @@ type AnalyticsDetail = {
 - `INTERACTION_COMPLETED`
 - `ERROR`
 
-**Example:**
+### Package Structure
 
-```svelte
-<script lang="ts">
-  function onAnalytics(e: CustomEvent<{ event: string; payload?: any }>) {
-    const { event, payload } = e.detail;
-    if (event === 'CUE_TRIGGERED') {
-      console.log('Cue at:', payload?.cue?.time);
-    } else if (event === 'ERROR') {
-      console.error('Player error:', payload?.error);
-    }
-  }
-</script>
-
-<InteractiveVideo on:analyticsEvent={onAnalytics} />
-```
-
-### Accessing the Player Instance
-
-If you need to call methods on the underlying core player:
-
-```svelte
-<script lang="ts">
-  import { onMount } from 'svelte';
-  import InteractiveVideo from '@interactive-video-labs/svelte';
-  import type { Player } from '@interactive-video-labs/core';
-
-  let playerRef: Player | null = null;
-
-  onMount(() => {
-    // `playerRef` is now bound to the core player instance
-    playerRef?.play();
-  });
-</script>
-
-<InteractiveVideo
-  videoUrl="https://example.com/my-video.mp4"
-  bind:playerRef
-/>
-```
+- `src/lib/index.ts` — Public exports
+- `src/lib/InteractiveVideo.ts` — Svelte action lifecycle (`onMount`, `update`, `destroy`, `onDestroy`)
+- `src/lib/config.ts` — Protection hook ref helpers and `buildPlayerConfig`
+- `src/lib/events.ts` — Analytics & LiveSync listener attachment and cleanup
+- `src/lib/types.ts` — Re-exported core types and protection/failover/hook types
 
 ---
 
